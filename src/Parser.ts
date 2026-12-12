@@ -301,6 +301,10 @@ export class Parser implements Callbacks {
     private bufferOffset = 0;
     /** The index of the last written buffer. Used when resuming after a `pause()`. */
     private writeIndex = 0;
+    /** Streaming UTF-8 decoder used when byte chunks are passed to `write`. */
+    private utf8Decoder: TextDecoder | null = null;
+    /** Whether any non-empty text has been written before the first byte chunk. */
+    private hasDecodedText = false;
     /** Indicates whether the parser has finished running / `.end` has been called. */
     private ended = false;
     /** The start index of the last event. */
@@ -524,6 +528,20 @@ export class Parser implements Callbacks {
         this.bufferOffset += this.buffers[0].length;
         this.writeIndex--;
         this.buffers.shift();
+    }
+
+    private writeDecoded(chunk: string): void {
+        if (chunk.length === 0) {
+            return;
+        }
+
+        this.hasDecodedText = true;
+        this.buffers.push(chunk);
+        if (this.tokenizer.running) {
+            // Count the chunk first, as a callback may call `reset()`.
+            this.writeIndex++;
+            this.tokenizer.write(chunk);
+        }
     }
 
     // Tokenizer event handlers
@@ -848,6 +866,8 @@ export class Parser implements Callbacks {
         this.foreignContext.unshift(ForeignContext.None);
         this.bufferOffset = 0;
         this.writeIndex = 0;
+        this.utf8Decoder = null;
+        this.hasDecodedText = false;
         this.ended = false;
     }
 
@@ -856,40 +876,63 @@ export class Parser implements Callbacks {
      * pushes it to the handler.
      * @param data Document to parse.
      */
-    parseComplete(data: string): void {
+    parseComplete(data: string | Uint8Array): void {
         this.reset();
         this.end(data);
     }
 
     /**
      * Parses a chunk of data and calls the corresponding callbacks.
+     *
+     * String chunks are parsed directly. Byte chunks (`Buffer` or any
+     * `Uint8Array`) are decoded as a streaming UTF-8 sequence, so multi-byte
+     * characters split across network chunks are preserved instead of being
+     * replaced.
      * @param chunk Chunk to parse.
      */
-    write(chunk: string): void {
+    write(chunk: string | Uint8Array): void {
         if (this.ended) {
             this.cbs.onerror?.(new Error(".write() after done!"));
             return;
         }
 
-        this.buffers.push(chunk);
-        if (this.tokenizer.running) {
-            // Count the chunk first, as a callback may call `reset()`.
-            this.writeIndex++;
-            this.tokenizer.write(chunk);
+        if (typeof chunk === "string") {
+            if (chunk.length > 0 && this.utf8Decoder) {
+                /*
+                 * A character chunk cannot complete the previous byte
+                 * sequence; flush it now so input order is preserved.
+                 */
+                const remaining = this.utf8Decoder.decode();
+                this.utf8Decoder = null;
+                this.writeDecoded(remaining);
+            }
+            this.writeDecoded(chunk);
+            return;
         }
+
+        this.utf8Decoder ??= new TextDecoder(
+            "utf-8",
+            this.hasDecodedText ? { ignoreBOM: true } : undefined,
+        );
+        this.writeDecoded(this.utf8Decoder.decode(chunk, { stream: true }));
     }
 
     /**
      * Parses the end of the buffer and clears the stack, calls onend.
-     * @param chunk Optional final chunk to parse.
+     * @param chunk Optional final chunk to parse. Accepts strings or UTF-8 bytes.
      */
-    end(chunk?: string): void {
+    end(chunk?: string | Uint8Array): void {
         if (this.ended) {
             this.cbs.onerror?.(new Error(".end() after done!"));
             return;
         }
 
-        if (chunk) this.write(chunk);
+        if (chunk !== undefined && chunk.length > 0) this.write(chunk);
+        if (this.utf8Decoder) {
+            const trailing = this.utf8Decoder.decode();
+            this.utf8Decoder = null;
+            this.writeDecoded(trailing);
+        }
         this.ended = true;
         this.tokenizer.end();
     }

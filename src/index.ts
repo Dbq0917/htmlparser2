@@ -1,5 +1,12 @@
 import { Parser, type ParserOptions } from "./Parser.js";
 
+export type {
+    DetailIndexResult,
+    DetailRecordIndexOptions,
+    DetailRecordLocator,
+    DetailSourceRange,
+} from "./DetailRecordIndex.js";
+export { DetailRecordIndex } from "./DetailRecordIndex.js";
 export type { Handler, ParserOptions } from "./Parser.js";
 export { Parser } from "./Parser.js";
 
@@ -29,7 +36,10 @@ export type Options = ParserOptions & DomHandlerOptions;
  * @param data The data that should be parsed.
  * @param options Optional options for the parser and DOM handler.
  */
-export function parseDocument(data: string, options?: Options): Document {
+export function parseDocument(
+    data: string | Uint8Array,
+    options?: Options,
+): Document {
     const handler = new DomHandler(undefined, options);
     new Parser(handler, options).end(data);
     return handler.root;
@@ -77,7 +87,7 @@ const parseFeedDefaultOptions = { xmlMode: true };
  * @param options Optionally, options for parsing. When using this, you should set `xmlMode` to `true`.
  */
 export function parseFeed(
-    feed: string,
+    feed: string | Uint8Array,
     options: Options = parseFeedDefaultOptions,
 ): Feed | null {
     return getFeed(parseDocument(feed, options).children);

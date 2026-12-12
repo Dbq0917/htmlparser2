@@ -83,6 +83,23 @@ JS! Hooray!
 That's it?!
 ```
 
+`write` and `end` also accept `Uint8Array`/`Buffer` chunks. Byte chunks are
+decoded incrementally as UTF-8, so a multi-byte character split across network
+chunks is preserved:
+
+```js
+const parser = new htmlparser2.Parser(handler);
+
+for await (const chunk of response.body) {
+    parser.write(chunk);
+}
+parser.end();
+```
+
+Mixing byte and string chunks is supported. If a string chunk arrives while a
+byte sequence is incomplete, the incomplete sequence is flushed as U+FFFD
+before the string, matching the behavior of the stream wrappers.
+
 ### Parser events
 
 All callbacks are optional. The handler object you pass to `Parser` may implement any subset of these:
@@ -133,9 +150,44 @@ const htmlStream = fs.createReadStream("./my-file.html");
 htmlStream.pipe(parserStream).on("finish", () => console.log("done"));
 ```
 
+### Indexing large detail pages
+
+Building a full DOM for a page with hundreds of thousands of records can use
+hundreds of megabytes. `DetailRecordIndex` keeps the parser's low-allocation
+event path and stores one compact locator per record instead:
+
+```js
+import { DetailRecordIndex } from "htmlparser2";
+
+const index = new DetailRecordIndex({
+    // These are the defaults.
+    recordClassName: "record",
+    recordIdAttribute: "data-id",
+    fieldClassName: "remark",
+});
+
+for await (const chunk of readStream) {
+    index.write(chunk); // strings and UTF-8 bytes are both accepted
+}
+
+const result = index.end();
+console.log(result.count, result.replacementCount);
+
+const record = index.getRecord("R-123456");
+const outerHTML = index.getRecordHTML("R-123456");
+const styles = index.getStylesHTML();
+const located = index.locate("R-123456");
+```
+
+Offsets are UTF-16 offsets into the concatenated decoded document. By default
+the decoded chunks are retained, so `getRecordHTML`, `getStylesHTML`, and
+`locate` can extract the original outer container and `<style>` blocks without
+the caller keeping another copy. Pass `retainSource: false` when the caller
+already owns the document and will pass it to those methods explicitly.
+
 ## Getting a DOM
 
-The `parseDocument` helper parses a string and returns a DOM tree (a [`Document`](https://github.com/fb55/domhandler) node).
+The `parseDocument` helper parses a string or UTF-8 bytes and returns a DOM tree (a [`Document`](https://github.com/fb55/domhandler) node).
 
 ```js
 import * as htmlparser2 from "htmlparser2";

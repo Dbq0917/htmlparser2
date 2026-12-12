@@ -32,6 +32,10 @@
             "types": "./dist/index.d.ts",
             "default": "./dist/index.js"
         },
+        "./DetailRecordIndex": {
+            "types": "./dist/DetailRecordIndex.d.ts",
+            "default": "./dist/DetailRecordIndex.js"
+        },
         "./WebWritableStream": {
             "types": "./dist/WebWritableStream.d.ts",
             "default": "./dist/WebWritableStream.js"
